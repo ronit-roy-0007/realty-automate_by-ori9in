@@ -1,0 +1,25 @@
+{
+  "name": "aether-realty-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test:integration": "node src/tests/regression_rc1.test.js",
+    "test": "node src/tests/api.test.js && node src/tests/intents.test.js && node src/tests/identity.test.js && node src/tests/gemini.test.js && node src/tests/crypto.test.js && node src/tests/messaging.test.js && node src/tests/inventory.test.js && node src/tests/inventoryMatching.test.js && node src/tests/followupWorker.test.js && node src/tests/env.test.js && node src/tests/voice.test.js && node src/tests/tcpa.test.js && node src/tests/seed.test.js && node src/tests/security.test.js && node src/tests/health.test.js && node src/tests/migrate.test.js && node src/tests/customerFacts.test.js && node src/tests/metaWebhook.test.js",
+    "migrate": "node src/migrate.js",
+    "seed": "node src/seed.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "multer": "^2.0.0",
+    "pg": "^8.13.1",
+    "uuid": "^11.0.5",
+    "ws": "^8.18.0"
+  }
+}

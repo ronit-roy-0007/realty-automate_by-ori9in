@@ -1,0 +1,17 @@
+{
+  "buying_intent": "buy",
+  "timeline": "3_to_6_months",
+  "budget_min": 300000,
+  "budget_max": 300000,
+  "preferred_location": "Austin",
+  "property_type": "condo",
+  "bedrooms": null,
+  "bathrooms": null,
+  "financial_readiness": null,
+  "decision_readiness": "actively_comparing",
+  "confidence": 0.85,
+  "known_facts": ["Customer is exploring options."],
+  "unknown_fields": ["financial_readiness", "bedrooms", "bathrooms"],
+  "evidence": ["WhatsApp message."],
+  "needs_human_review": false
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/appointment_schema.json",
+  "title": "Appointment booking request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["customer_id", "appointment_type", "start_time", "end_time", "timezone", "confirmation_token"],
+  "properties": {
+    "customer_id": { "type": "string", "format": "uuid" },
+    "lead_id": { "type": ["string", "null"], "format": "uuid" },
+    "agent_id": { "type": ["string", "null"], "format": "uuid" },
+    "appointment_type": { "type": "string", "enum": ["phone", "video", "in_person"] },
+    "start_time": { "type": "string", "format": "date-time" },
+    "end_time": { "type": "string", "format": "date-time" },
+    "timezone": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "confirmation_token": { "type": "string", "minLength": 16, "maxLength": 500 },
+    "booking_source": { "type": "string", "maxLength": 100 }
+  }
+}

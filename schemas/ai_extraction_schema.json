@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/ai_extraction_schema.json",
+  "title": "Gemini customer fact extraction",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["buying_intent", "timeline", "budget_min", "budget_max", "preferred_location", "property_type", "bedrooms", "bathrooms", "financial_readiness", "decision_readiness", "known_facts", "unknown_fields", "evidence", "confidence", "needs_human_review"],
+  "properties": {
+    "buying_intent": { "type": ["string", "null"], "enum": ["buy", "sell", "rent", "property_inquiry", "general_inquiry", "unknown", null] },
+    "timeline": { "type": ["string", "null"], "enum": ["within_30_days", "31_to_90_days", "3_to_6_months", "6_to_12_months", "over_12_months", "undecided", "unknown", null] },
+    "budget_min": { "type": ["number", "null"], "minimum": 0 },
+    "budget_max": { "type": ["number", "null"], "minimum": 0 },
+    "preferred_location": { "type": ["string", "null"], "maxLength": 500 },
+    "property_type": { "type": ["string", "null"], "maxLength": 100 },
+    "bedrooms": { "type": ["number", "null"], "minimum": 0 },
+    "bathrooms": { "type": ["number", "null"], "minimum": 0 },
+    "financial_readiness": { "type": ["string", "null"], "enum": ["preapproved", "proof_of_funds", "cash_ready", "planning_financing", "unknown", null] },
+    "decision_readiness": { "type": ["string", "null"], "enum": ["ready_for_viewing", "ready_for_consultation", "actively_comparing", "researching", "unknown", null] },
+    "known_facts": { "type": "array", "items": { "type": "string", "maxLength": 1000 }, "maxItems": 100 },
+    "unknown_fields": { "type": "array", "items": { "type": "string", "maxLength": 100 }, "maxItems": 100 },
+    "evidence": { "type": "array", "items": { "type": "string", "maxLength": 2000 }, "maxItems": 100 },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "needs_human_review": { "type": "boolean" }
+  }
+}

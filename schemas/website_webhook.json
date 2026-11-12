@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/website_webhook.json",
+  "title": "Website lead webhook",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["full_name", "intent"],
+  "properties": {
+    "full_name": { "type": "string", "minLength": 2, "maxLength": 200 },
+    "email": { "type": ["string", "null"], "format": "email", "maxLength": 320 },
+    "phone": { "type": ["string", "null"], "minLength": 7, "maxLength": 40 },
+    "intent": { "type": "string", "enum": ["buy", "sell", "rent", "property_inquiry", "general_inquiry"] },
+    "message": { "type": ["string", "null"], "maxLength": 10000 },
+    "preferred_location": { "type": ["string", "null"], "maxLength": 200 },
+    "property_type": { "type": ["string", "null"], "maxLength": 100 },
+    "budget_min": { "type": ["number", "null"], "minimum": 0 },
+    "budget_max": { "type": ["number", "null"], "minimum": 0 },
+    "bedrooms": { "type": ["number", "null"], "minimum": 0, "maximum": 99 },
+    "bathrooms": { "type": ["number", "null"], "minimum": 0, "maximum": 99 },
+    "purchase_timeline": { "type": ["string", "null"], "maxLength": 100 },
+    "appointment_requested": { "type": ["boolean", "null"] },
+    "consent": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "marketing": { "type": "boolean" },
+        "sms": { "type": "boolean" },
+        "email": { "type": "boolean" },
+        "recorded_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "client_reference": { "type": ["string", "null"], "maxLength": 200 }
+  },
+  "anyOf": [
+    { "required": ["email"] },
+    { "required": ["phone"] }
+  ]
+}

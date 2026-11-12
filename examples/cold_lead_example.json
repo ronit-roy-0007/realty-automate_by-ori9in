@@ -1,0 +1,17 @@
+{
+  "buying_intent": "general_inquiry",
+  "timeline": "undecided",
+  "budget_min": null,
+  "budget_max": null,
+  "preferred_location": null,
+  "property_type": null,
+  "bedrooms": null,
+  "bathrooms": null,
+  "financial_readiness": null,
+  "decision_readiness": null,
+  "confidence": 0.8,
+  "known_facts": ["Customer said they are just exploring."],
+  "unknown_fields": ["budget", "requirements", "financial_readiness", "decision_readiness"],
+  "evidence": ["Voice call transcript."],
+  "needs_human_review": false
+}

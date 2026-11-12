@@ -1,0 +1,21 @@
+{
+  "name": "real-estate-ai-automation",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Production-oriented n8n and PostgreSQL foundation for AI real estate automation.",
+  "type": "commonjs",
+  "scripts": {
+    "generate:workflows": "node scripts/generate_workflows.js",
+    "validate": "node scripts/validate_workflows.js",
+    "test:scoring": "node scripts/test_lead_scoring.js",
+    "test:webhooks": "node scripts/test_webhooks.js",
+    "test:conversation": "node scripts/test_conversation_engine.js",
+    "test:backend": "node backend/src/tests/api.test.js && node backend/src/tests/intents.test.js && node backend/src/tests/identity.test.js && node backend/src/tests/gemini.test.js && node backend/src/tests/crypto.test.js && node backend/src/tests/messaging.test.js && node backend/src/tests/inventory.test.js && node backend/src/tests/inventoryMatching.test.js && node backend/src/tests/followupWorker.test.js && node backend/src/tests/env.test.js && node backend/src/tests/voice.test.js && node backend/src/tests/tcpa.test.js && node backend/src/tests/seed.test.js && node backend/src/tests/security.test.js && node backend/src/tests/health.test.js && node backend/src/tests/migrate.test.js && node backend/src/tests/customerFacts.test.js && node backend/src/tests/metaWebhook.test.js",
+    "check:js": "node scripts/check_js.js",
+    "test:integration": "node scripts/integration_test.js && node backend/src/tests/regression_rc1.test.js",
+    "test": "npm run check:js && npm run validate && npm run test:scoring && npm run test:webhooks && npm run test:conversation && npm run test:backend"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

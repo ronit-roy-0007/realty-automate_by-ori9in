@@ -1,0 +1,160 @@
+{
+  "id": "wegaupMqBC36FD9V",
+  "name": "06 Medium Lead Nurturing",
+  "nodes": [
+    {
+      "id": "54325004-52bc-46e0-8cad-d8adedf0414a",
+      "name": "When called by another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "events": "worklfow_call",
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "911a3b65-1a6b-4f96-a674-cfc9d4ab56bf",
+      "name": "Build consent-aware sequence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x=$json;\nif (x.human_takeover || x.opted_out || x.appointment_booked || x.intent_category !== 'MEDIUM') return [{json:{...x, sequence_action:'cancel'}}];\nconst steps=[{\"day\":0,\"purpose\":\"personalized acknowledgment\"},{\"day\":3,\"purpose\":\"ask whether recommendations were reviewed\"},{\"day\":7,\"purpose\":\"check preference, budget or timeline changes\"},{\"day\":14,\"purpose\":\"ask whether customer is still looking\"}];\nreturn [{json:{...x, sequence_action:'schedule', sequence_steps:steps, channel:x.channel || 'email'}}];"
+      }
+    },
+    {
+      "id": "473f8f8b-8683-4da8-9699-04823a065ee9",
+      "name": "Persist follow-up sequence",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT set_config('app.tenant_id',$1,false);\nINSERT INTO followup_sequences (tenant_id,lead_id,sequence_status,next_followup_at,current_step,channel) SELECT $1::uuid,$2::uuid,'active',now(),0,$3 ON CONFLICT (tenant_id,lead_id,channel) WHERE sequence_status IN ('active','paused') DO UPDATE SET sequence_status='active',updated_at=now() RETURNING *;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.lead_id,$json.channel || \"email\"] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "9aaa2f4a-37e7-490c-8037-4e42c530e251",
+      "name": "Property recommendations",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "operation": "call_workflow",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "2qJjBMx9LE3LBmJu",
+          "mode": "list",
+          "cachedResultName": "09 Property Recommendation"
+        },
+        "mode": "once",
+        "options": {}
+      }
+    },
+    {
+      "id": "2b5659f8-62fc-457b-8865-54262958f607",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "Sequences are database-backed, tenant-specific and cancellable. The centralized scheduler is the only component that sends due follow-ups.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "When called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Build consent-aware sequence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build consent-aware sequence": {
+      "main": [
+        [
+          {
+            "node": "Persist follow-up sequence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist follow-up sequence": {
+      "main": [
+        [
+          {
+            "node": "Property recommendations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Property recommendations": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Consent-aware MEDIUM lead sequence.",
+    "workflowReferences": []
+  },
+  "tags": []
+}

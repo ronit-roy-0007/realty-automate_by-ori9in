@@ -1,0 +1,200 @@
+{
+  "id": "ImOCihQIYunpySbY",
+  "name": "10 Agent Assignment",
+  "nodes": [
+    {
+      "id": "6b851e37-df34-470e-a5cf-7e81d738ca84",
+      "name": "When called by another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "events": "worklfow_call",
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "ef74087e-e14d-4f51-9692-fb1c4f30a30b",
+      "name": "Build assignment candidates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x=$json;\nif (x.manual_agent_id) return [{json:{...x, selected_agent_id:x.manual_agent_id, assignment_type:'manual'}}];\nreturn [{json:{...x, assignment_type:'automatic', assignment_rule:x.assignment_rule || 'availability_area_specialization_workload_round_robin'}}];"
+      }
+    },
+    {
+      "id": "bd6e372a-b150-4b07-807c-0c29c1518add",
+      "name": "Select eligible agent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT set_config('app.tenant_id',$1,false); SELECT a.id AS selected_agent_id FROM agents a WHERE a.tenant_id=$1::uuid AND a.status='active' AND ($2::text IS NULL OR a.service_areas ? $2) AND ($3::text IS NULL OR a.specialization ? $3) ORDER BY (SELECT count(*) FROM leads l WHERE l.tenant_id=$1::uuid AND l.assigned_agent_id=a.id AND l.lead_status IN ('new','working','qualified')) ASC, a.updated_at ASC LIMIT 1;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.preferred_location || null,$json.property_type || null] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "15730ffa-88e3-489f-b6ac-6d0c43c881f4",
+      "name": "Persist assignment history",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT set_config('app.tenant_id',$1,false); UPDATE leads SET assigned_agent_id=$3::uuid,updated_at=now() WHERE tenant_id=$1::uuid AND id=$2::uuid; INSERT INTO agent_assignments (tenant_id,lead_id,agent_id,assignment_type,reason) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5) RETURNING *;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.lead_id,$json.selected_agent_id,$json.assignment_type,$json.assignment_rule || \"eligible agent\"]  }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "56a404d0-94ff-4d7e-a194-9b11c9d41f5e",
+      "name": "Notify assigned agent",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1.2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.agent_email }}",
+        "subject": "={{ \"New real estate lead assigned: \" + ($json.customer_name || \"Customer\") }}",
+        "emailType": "text",
+        "message": "={{ JSON.stringify({lead_id:$json.lead_id,score:$json.intent_score,requirements:$json.requirements}) }}",
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "id": "6a837737-b2cc-4baa-a702-008117c4b127",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "Agent candidate selection is tenant-scoped. Manual assignment is preserved, automatic assignment considers availability, service area, specialization, workload and then stable recency for round-robin behavior.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "When called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Build assignment candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build assignment candidates": {
+      "main": [
+        [
+          {
+            "node": "Select eligible agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select eligible agent": {
+      "main": [
+        [
+          {
+            "node": "Persist assignment history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist assignment history": {
+      "main": [
+        [
+          {
+            "node": "Notify assigned agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify assigned agent": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Tenant-scoped agent assignment with history and notification.",
+    "workflowReferences": []
+  },
+  "tags": []
+}

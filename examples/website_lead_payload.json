@@ -1,0 +1,17 @@
+{
+  "full_name": "John Smith",
+  "email": "john.smith@example.invalid",
+  "phone": "+12145550111",
+  "intent": "buy",
+  "message": "I am ready to buy a three-bedroom house in Dallas.",
+  "preferred_location": "Dallas",
+  "property_type": "single_family",
+  "budget_min": 400000,
+  "budget_max": 450000,
+  "bedrooms": 3,
+  "bathrooms": 2,
+  "purchase_timeline": "within_30_days",
+  "appointment_requested": true,
+  "consent": { "marketing": true, "sms": true, "email": true, "recorded_at": "2026-11-03T10:00:00Z" },
+  "client_reference": "website-test-001"
+}

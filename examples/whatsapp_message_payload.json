@@ -1,0 +1,16 @@
+{
+  "provider": "whatsapp",
+  "event_id": "whatsapp-event-demo-001",
+  "event_type": "inbound_message",
+  "received_at": "2026-11-03T10:10:00Z",
+  "message": {
+    "external_message_id": "wamid.demo-001",
+    "conversation_id": "wa-conversation-demo-001",
+    "from": "+15125550113",
+    "to": "+12145550100",
+    "channel": "whatsapp",
+    "body": "Hi, I am exploring condos in Austin around $300,000. I may buy in about six months.",
+    "delivery_status": "received",
+    "opt_in": true
+  }
+}

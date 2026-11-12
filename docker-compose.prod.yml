@@ -1,0 +1,96 @@
+# Production Compose for Oracle Cloud VPS.
+# PostgreSQL has no published ports. The API needs outbound internet for Gemini/Twilio/Meta.
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: ${DATABASE_NAME:-real_estate_ai}
+      POSTGRES_USER: ${DATABASE_USER:-aether}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
+    volumes:
+      - aether_pg:/var/lib/postgresql/data
+      - ./deploy/backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks:
+      - backend
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ${DATABASE_NAME:-real_estate_ai}
+      DATABASE_USER: ${DATABASE_USER:-aether}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      PORT: 3001
+      DEMO_MODE: false
+      REQUIRE_WEBHOOK_SIGNATURES: ${REQUIRE_WEBHOOK_SIGNATURES:-true}
+      SEED_ON_START: "false"
+      SEED_DEMO: "false"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      WEBHOOK_PUBLIC_URL: ${WEBHOOK_PUBLIC_URL:-}
+      VOICE_MEDIA_STREAMS: ${VOICE_MEDIA_STREAMS:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      USER_LLM_API_KEY: ${USER_LLM_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-}
+    volumes:
+      - aether_uploads:/app/backend/uploads
+    expose:
+      - "3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+    restart: unless-stopped
+    networks:
+      - backend
+      - edge
+
+  nginx:
+    image: nginx:1.27-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.docker.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+      - ./deploy/certbot:/var/www/certbot:ro
+    restart: unless-stopped
+    networks:
+      - edge
+
+volumes:
+  aether_pg:
+  aether_uploads:
+
+networks:
+  backend:
+  edge:

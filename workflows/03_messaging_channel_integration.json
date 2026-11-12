@@ -1,0 +1,303 @@
+{
+  "id": "STWXoBv2ythnV487",
+  "name": "03 Messaging Channel Integration",
+  "nodes": [
+    {
+      "id": "4f1f546d-df79-4f1e-81f3-e0d878f2c159",
+      "name": "Messaging provider webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "messaging-provider",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "0e45d289-af83-4e63-be37-6daa6ee5bd4b",
+      "name": "Normalize message and opt-out",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const incoming = $input.first().json;\nconst body = incoming.body && typeof incoming.body === 'object' && (incoming.body.entry || incoming.body.From || incoming.body.message)\n  ? incoming.body\n  : incoming;\n\nfunction phone(v) {\n  const normalized = String(v || '').replace(/^whatsapp:/i, '').replace(/[^0-9+]/g, '').replace(/^00/, '+');\n  return normalized && /[0-9]/.test(normalized) ? normalized : '';\n}\n\nfunction interactiveText(message) {\n  if (!message || typeof message !== 'object') return '';\n  return String(\n    message.interactive?.button_reply?.title\n    || message.interactive?.list_reply?.title\n    || message.interactive?.button_reply?.id\n    || message.interactive?.list_reply?.id\n    || message.button?.text\n    || message.button?.payload\n    || '',\n  );\n}\n\nfunction inboundText(message) {\n  if (!message || typeof message !== 'object') return '';\n  return String(message.text?.body || message.body || message.Body || message.text || interactiveText(message) || '');\n}\n\nconst OPT_OUT = /^(stop|stopall|unsubscribe|cancel|end|quit|arret|alto)$/i;\n\nfunction mapMetaStatus(status) {\n  const raw = String(status || '').toLowerCase();\n  if (raw === 'read') return 'read';\n  if (raw === 'delivered') return 'delivered';\n  if (raw === 'sent') return 'sent';\n  if (raw === 'failed' || raw === 'undelivered') return 'failed';\n  if (raw === 'deleted') return 'undeliverable';\n  return 'queued';\n}\n\nfunction expandMeta(envelope) {\n  const events = [];\n  const entries = Array.isArray(envelope.entry) ? envelope.entry : [];\n  for (const entry of entries) {\n    const changes = Array.isArray(entry?.changes) ? entry.changes : [];\n    for (const change of changes) {\n      const value = change?.value || {};\n      const field = change?.field;\n      const phoneNumberId = value?.metadata?.phone_number_id || null;\n      const displayPhone = value?.metadata?.display_phone_number || '';\n      if (field && field !== 'messages') {\n        events.push({\n          json: {\n            provider: 'meta',\n            event_id: entry?.id ? `unsupported:${entry.id}:${field}` : null,\n            event_type: 'unsupported',\n            provider_account_id: phoneNumberId,\n            contact_name: null,\n            message: { external_message_id: null, conversation_id: null, from: '', to: phone(displayPhone), channel: 'whatsapp', body: '', delivery_status: null, opt_in: null },\n            received_at: new Date().toISOString(),\n          },\n        });\n        continue;\n      }\n      const contacts = Array.isArray(value.contacts) ? value.contacts : [];\n      const messages = Array.isArray(value.messages) ? value.messages : [];\n      const statuses = Array.isArray(value.statuses) ? value.statuses : [];\n      for (const message of messages) {\n        const text = inboundText(message);\n        const optOut = OPT_OUT.test(text.trim());\n        const type = String(message.type || (text ? 'text' : 'unknown'));\n        const supported = type === 'text' || type === 'interactive' || type === 'button' || Boolean(text);\n        const eventId = message.id || null;\n        const contact = contacts.find((item) => item?.wa_id && String(item.wa_id) === String(message.from)) || contacts[0] || null;\n        events.push({\n          json: {\n            provider: 'meta',\n            event_id: eventId,\n            event_type: optOut ? 'opt_out' : (supported ? 'inbound_message' : 'unsupported'),\n            provider_account_id: phoneNumberId,\n            contact_name: contact?.profile?.name || null,\n            message: {\n              external_message_id: eventId,\n              conversation_id: null,\n              from: phone(message.from),\n              to: phone(displayPhone),\n              channel: 'whatsapp',\n              body: text,\n              delivery_status: 'received',\n              opt_in: null,\n            },\n            received_at: message.timestamp ? new Date(Number(message.timestamp) * 1000).toISOString() : new Date().toISOString(),\n          },\n        });\n      }\n      for (const status of statuses) {\n        const mapped = mapMetaStatus(status.status);\n        const statusId = status.id || null;\n        events.push({\n          json: {\n            provider: 'meta',\n            event_id: statusId ? `status:${statusId}:${mapped}` : null,\n            event_type: 'delivery_status',\n            provider_account_id: phoneNumberId,\n            contact_name: null,\n            message: {\n              external_message_id: statusId,\n              conversation_id: null,\n              from: '',\n              to: phone(status.recipient_id),\n              channel: 'whatsapp',\n              body: '',\n              delivery_status: mapped,\n              opt_in: null,\n            },\n            received_at: status.timestamp ? new Date(Number(status.timestamp) * 1000).toISOString() : new Date().toISOString(),\n          },\n        });\n      }\n      if (!messages.length && !statuses.length) {\n        events.push({\n          json: {\n            provider: 'meta',\n            event_id: entry?.id ? `empty:${entry.id}` : null,\n            event_type: 'unsupported',\n            provider_account_id: phoneNumberId,\n            contact_name: null,\n            message: { external_message_id: null, conversation_id: null, from: '', to: phone(displayPhone), channel: 'whatsapp', body: '', delivery_status: null, opt_in: null },\n            received_at: new Date().toISOString(),\n          },\n        });\n      }\n    }\n  }\n  return events;\n}\n\nif (body.object === 'whatsapp_business_account' || Array.isArray(body.entry)) {\n  const expanded = expandMeta(body);\n  return expanded.length ? expanded : [{\n    json: {\n      provider: 'meta',\n      event_id: null,\n      event_type: 'unsupported',\n      provider_account_id: null,\n      contact_name: null,\n      message: { external_message_id: null, conversation_id: null, from: '', to: '', channel: 'whatsapp', body: '', delivery_status: null, opt_in: null },\n      received_at: new Date().toISOString(),\n    },\n  }];\n}\n\nconst m = body.message || body.messages?.[0] || body;\nconst rawFrom = String(m.from || m.From || body.From || '');\nconst rawTo = String(m.to || m.To || body.To || '');\nconst isMeta = body.provider === 'meta';\nconst isWa = isMeta || String(m.channel || body.channel || '').toLowerCase() === 'whatsapp' || rawFrom.startsWith('whatsapp:') || rawTo.startsWith('whatsapp:');\nconst text = inboundText(m);\nconst optOut = OPT_OUT.test(text.trim());\nconst provider = isMeta ? 'meta' : String(body.provider || 'twilio').toLowerCase();\nconst channel = isWa ? 'whatsapp' : (m.channel || body.channel || 'sms');\nconst eventId = body.event_id || body.MessageSid || m.id || m.external_message_id || null;\nlet eventType = body.event_type || 'inbound_message';\nif (optOut) eventType = 'opt_out';\nelse if (eventType === 'delivery_status') eventType = 'delivery_status';\nreturn [{\n  json: {\n    provider: provider === 'whatsapp' ? 'twilio' : provider,\n    event_id: eventId,\n    event_type: eventType,\n    provider_account_id: body.provider_account_id || body.phone_number_id || body.To || body.to || rawTo,\n    contact_name: m.profileName || body.ProfileName || null,\n    message: {\n      external_message_id: m.external_message_id || body.MessageSid || m.id || eventId,\n      conversation_id: m.conversation_id || body.conversation_id || null,\n      from: phone(rawFrom),\n      to: phone(rawTo),\n      channel,\n      body: text,\n      delivery_status: eventType === 'delivery_status' ? (m.delivery_status || 'unknown') : 'received',\n      opt_in: m.opt_in ?? body.opt_in ?? null,\n    },\n    received_at: body.received_at || new Date().toISOString(),\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "7cd995f7-52f1-41a7-9bea-0ec76a37652b",
+      "name": "Resolve provider tenant",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT ti.tenant_id, $2::jsonb AS payload\nFROM tenant_integrations ti\nWHERE ti.provider IN ($1, CASE WHEN $1='meta' THEN 'whatsapp' ELSE $1 END)\n  AND ti.status='active'\n  AND (ti.external_account_id=$3 OR ti.external_account_id IS NULL)\nORDER BY (ti.external_account_id=$3) DESC NULLS LAST\nLIMIT 1;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.provider, JSON.stringify($json), $json.provider_account_id || $json.message.to] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "827413b3-acc8-47e7-87ed-6fb9e26d6ff0",
+      "name": "Persist inbound message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH tenant_context AS MATERIALIZED (\n  SELECT set_config('app.tenant_id', $1, true) AS configured_tenant\n), p AS (\n  SELECT $2::jsonb AS v\n), evt AS (\n  INSERT INTO webhook_events (\n    tenant_id, provider, external_event_id, event_type, processing_status, payload_hash, payload_reference\n  )\n  SELECT\n    $1::uuid,\n    COALESCE(NULLIF(p.v->>'provider', ''), 'twilio'),\n    COALESCE(\n      NULLIF(p.v->>'event_id', ''),\n      NULLIF(p.v->'message'->>'external_message_id', ''),\n      gen_random_uuid()::text\n    ),\n    COALESCE(NULLIF(p.v->>'event_type', ''), 'inbound_message'),\n    'processing',\n    encode(digest(COALESCE(p.v::text, ''), 'sha256'), 'hex'),\n    '{}'::jsonb\n  FROM p\n  CROSS JOIN tenant_context\n  ON CONFLICT (tenant_id, provider, external_event_id)\n  DO UPDATE SET processing_status = 'duplicate'\n  RETURNING id, processing_status, event_type, provider, external_event_id\n), delivery_upd AS (\n  UPDATE messages\n  SET delivery_status = COALESCE(NULLIF(p.v->'message'->>'delivery_status', ''), messages.delivery_status)\n  FROM p\n  WHERE (SELECT event_type FROM evt) = 'delivery_status'\n    AND (SELECT processing_status FROM evt) IS DISTINCT FROM 'duplicate'\n    AND messages.tenant_id = $1::uuid\n    AND messages.external_message_id = NULLIF(p.v->'message'->>'external_message_id', '')\n    AND messages.delivery_status <> 'opted_out'\n  RETURNING messages.id\n), customer_upsert AS (\n  INSERT INTO customers (tenant_id, phone, normalized_phone, consent_state, metadata)\n  SELECT\n    $1::uuid,\n    p.v->'message'->>'from',\n    p.v->'message'->>'from',\n    CASE WHEN (SELECT event_type FROM evt) = 'opt_out'\n      THEN jsonb_build_object(COALESCE(p.v->'message'->>'channel', 'whatsapp'), false, 'opted_out_at', now())\n      ELSE '{}'::jsonb\n    END,\n    jsonb_build_object('first_contact_channel', COALESCE(p.v->'message'->>'channel', 'whatsapp'))\n  FROM p\n  WHERE (SELECT processing_status FROM evt) IS DISTINCT FROM 'duplicate'\n    AND (SELECT event_type FROM evt) IS DISTINCT FROM 'delivery_status'\n    AND (SELECT event_type FROM evt) IS DISTINCT FROM 'unsupported'\n    AND NULLIF(p.v->'message'->>'from', '') IS NOT NULL\n  ON CONFLICT (tenant_id, normalized_phone) WHERE normalized_phone IS NOT NULL AND archived_at IS NULL\n  DO UPDATE SET\n    updated_at = now(),\n    phone = COALESCE(customers.phone, EXCLUDED.phone),\n    consent_state = CASE\n      WHEN EXCLUDED.consent_state ? 'opted_out_at' THEN customers.consent_state || EXCLUDED.consent_state\n      ELSE customers.consent_state\n    END\n  RETURNING id, consent_state\n), consent_ins AS (\n  INSERT INTO consent_records (tenant_id, customer_id, channel, consent_type, status, source, evidence)\n  SELECT\n    $1::uuid,\n    customer_upsert.id,\n    COALESCE(p.v->'message'->>'channel', 'whatsapp'),\n    'marketing',\n    'opted_out',\n    'inbound_keyword',\n    '{\"keyword\":\"STOP\"}'::jsonb\n  FROM customer_upsert\n  CROSS JOIN p\n  WHERE (SELECT event_type FROM evt) = 'opt_out'\n  ON CONFLICT (tenant_id, customer_id, channel, consent_type)\n  DO UPDATE SET status = 'opted_out', recorded_at = now()\n  RETURNING id\n), lead_opt AS (\n  UPDATE leads\n  SET lead_status = 'opted_out', updated_at = now()\n  FROM customer_upsert\n  WHERE leads.tenant_id = $1::uuid\n    AND leads.customer_id = customer_upsert.id\n    AND (SELECT event_type FROM evt) = 'opt_out'\n    AND leads.lead_status NOT IN ('converted', 'archived')\n  RETURNING leads.id\n), seq_opt AS (\n  UPDATE followup_sequences\n  SET sequence_status = 'cancelled', pause_reason = 'opt_out', updated_at = now()\n  FROM customer_upsert\n  WHERE followup_sequences.tenant_id = $1::uuid\n    AND (SELECT event_type FROM evt) = 'opt_out'\n    AND followup_sequences.lead_id IN (\n      SELECT id FROM leads WHERE tenant_id = $1::uuid AND customer_id = customer_upsert.id\n    )\n  RETURNING followup_sequences.id\n), lead_insert AS (\n  INSERT INTO leads (tenant_id, customer_id, source, lead_status, intent_category, qualification_status)\n  SELECT\n    $1::uuid,\n    customer_upsert.id,\n    CASE WHEN COALESCE(p.v->'message'->>'channel', 'sms') = 'whatsapp' THEN 'whatsapp' ELSE 'sms' END,\n    'new',\n    'PENDING',\n    'pending'\n  FROM customer_upsert\n  CROSS JOIN p\n  WHERE (SELECT processing_status FROM evt) IS DISTINCT FROM 'duplicate'\n    AND (SELECT event_type FROM evt) IS DISTINCT FROM 'opt_out'\n    AND (SELECT event_type FROM evt) IS DISTINCT FROM 'delivery_status'\n    AND NOT EXISTS (\n      SELECT 1 FROM leads l\n      WHERE l.tenant_id = $1::uuid\n        AND l.customer_id = customer_upsert.id\n        AND l.lead_status NOT IN ('converted', 'lost', 'archived')\n    )\n  RETURNING id, customer_id\n), lead_resolved AS (\n  SELECT id, customer_id FROM lead_insert\n  UNION ALL\n  SELECT l.id, l.customer_id\n  FROM leads l\n  JOIN customer_upsert cu ON cu.id = l.customer_id\n  WHERE l.tenant_id = $1::uuid\n    AND l.lead_status NOT IN ('converted', 'lost', 'archived')\n    AND NOT EXISTS (SELECT 1 FROM lead_insert)\n  ORDER BY 1\n  LIMIT 1\n), conv_existing AS (\n  SELECT co.id, co.customer_id, co.lead_id, co.human_takeover, co.channel\n  FROM conversations co\n  JOIN customer_upsert cu ON cu.id = co.customer_id\n  JOIN p ON true\n  WHERE co.tenant_id = $1::uuid\n    AND co.channel = COALESCE(p.v->'message'->>'channel', 'whatsapp')\n    AND co.closed_at IS NULL\n  ORDER BY co.updated_at DESC NULLS LAST\n  LIMIT 1\n), conv_insert AS (\n  INSERT INTO conversations (\n    tenant_id, customer_id, lead_id, channel, conversation_status, last_message_at, external_conversation_id\n  )\n  SELECT\n    $1::uuid,\n    cu.id,\n    lr.id,\n    COALESCE(p.v->'message'->>'channel', 'whatsapp'),\n    'ai_active',\n    now(),\n    NULLIF(p.v->'message'->>'conversation_id', '')\n  FROM customer_upsert cu\n  JOIN lead_resolved lr ON lr.customer_id = cu.id\n  CROSS JOIN p\n  WHERE NOT EXISTS (SELECT 1 FROM conv_existing)\n    AND (SELECT event_type FROM evt) IS DISTINCT FROM 'delivery_status'\n  RETURNING id, customer_id, lead_id, human_takeover, channel\n), conv AS (\n  SELECT id, customer_id, lead_id, human_takeover, channel FROM conv_insert\n  UNION ALL\n  SELECT id, customer_id, lead_id, human_takeover, channel FROM conv_existing\n), msg AS (\n  INSERT INTO messages (\n    tenant_id, conversation_id, direction, channel, message_content, external_message_id, delivery_status\n  )\n  SELECT\n    $1::uuid,\n    conv.id,\n    'inbound',\n    conv.channel,\n    p.v->'message'->>'body',\n    NULLIF(p.v->'message'->>'external_message_id', ''),\n    CASE WHEN (SELECT event_type FROM evt) = 'opt_out' THEN 'opted_out' ELSE 'received' END\n  FROM conv\n  CROSS JOIN p\n  WHERE (SELECT processing_status FROM evt) IS DISTINCT FROM 'duplicate'\n    AND (SELECT event_type FROM evt) IS DISTINCT FROM 'delivery_status'\n  ON CONFLICT (tenant_id, channel, external_message_id) WHERE external_message_id IS NOT NULL\n  DO NOTHING\n  RETURNING id, conversation_id\n), conv_touch AS (\n  UPDATE conversations\n  SET\n    last_message_at = now(),\n    unread_count = conversations.unread_count + 1,\n    updated_at = now(),\n    lead_id = COALESCE(conversations.lead_id, conv.lead_id)\n  FROM conv\n  WHERE conversations.id = conv.id\n    AND EXISTS (SELECT 1 FROM msg)\n  RETURNING conversations.id\n), evt_done AS (\n  UPDATE webhook_events\n  SET processing_status = 'processed', processed_at = now()\n  FROM evt\n  WHERE webhook_events.id = evt.id\n    AND evt.processing_status = 'processing'\n  RETURNING webhook_events.id\n)\nSELECT\n  $1::uuid AS tenant_id,\n  conv.id AS conversation_id,\n  COALESCE(conv.lead_id, lead_resolved.id) AS lead_id,\n  COALESCE(conv.customer_id, customer_upsert.id) AS customer_id,\n  evt.event_type,\n  evt.external_event_id AS event_id,\n  evt.provider,\n  COALESCE(p.v->'message'->>'channel', conv.channel) AS channel,\n  p.v->'message'->>'body' AS message_content,\n  p.v->'message'->>'from' AS customer_phone,\n  COALESCE(conv.human_takeover, false) AS human_takeover,\n  (evt.processing_status IS DISTINCT FROM 'duplicate'\n    AND evt.event_type = 'inbound_message'\n    AND msg.id IS NOT NULL) AS is_new_message,\n  evt.processing_status,\n  msg.id AS message_id,\n  (SELECT id FROM delivery_upd LIMIT 1) AS delivery_message_id\nFROM evt\nCROSS JOIN p\nLEFT JOIN customer_upsert ON true\nLEFT JOIN lead_resolved ON true\nLEFT JOIN conv ON true\nLEFT JOIN msg ON true\nLEFT JOIN consent_ins ON true\nLEFT JOIN lead_opt ON true\nLEFT JOIN seq_opt ON true\nLEFT JOIN conv_touch ON true\nLEFT JOIN evt_done ON true\nLIMIT 1;\n",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.tenant_id, JSON.stringify($json.payload)] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "a0840b17-87df-4ea9-a5cf-2534d9a9a127",
+      "name": "AI Conversation Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "operation": "call_workflow",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "AiConvEngine16Aether01",
+          "mode": "id",
+          "cachedResultName": "16 AI Conversation Engine"
+        },
+        "mode": "each",
+        "options": {}
+      }
+    },
+    {
+      "id": "47539ae7-a9bc-49a5-9d8f-ecea4a6f6540",
+      "name": "Acknowledge message",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ JSON.stringify({ accepted: true, opt_out_recorded: $json.event_type === \"opt_out\", event_id: $json.event_id || null }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "33317766-37ee-4f7b-a0e3-9057a2c7dabb",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "STOP/UNSUBSCRIBE and delivery receipts skip AI. Workflow 16 id AiConvEngine16Aether01. Bind Postgres credentials in n8n after import. Qualification stays in Workflow 04.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    },
+    {
+      "id": "8950417c-3d59-445c-a1aa-520b43d34905",
+      "name": "Should run AI",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -100,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "975d256b-bd5c-4f12-b156-3db5021aa998",
+              "leftValue": "={{ $json.event_type === 'inbound_message' && $json.is_new_message === true && $json.human_takeover !== true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "3b7e1c2a-9f04-4d8e-b1c6-0a12d4e5f678",
+      "name": "Bind tenant context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        650,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $input.all();\nconst normalizedAll = $('Normalize message and opt-out').all();\nreturn rows.map((item, idx) => {\n  const row = item.json || {};\n  const normalized = (normalizedAll[idx] && normalizedAll[idx].json) || $('Normalize message and opt-out').first().json;\n  const payload = row.payload && typeof row.payload === 'object' ? row.payload : normalized;\n  const tenantId = row.tenant_id || $env.DEFAULT_TENANT_ID;\n  if (!tenantId) throw new Error('Unable to resolve tenant from provider mapping or DEFAULT_TENANT_ID');\n  return { json: { ...payload, tenant_id: tenantId, payload } };\n});"
+      }
+    }
+  ],
+  "connections": {
+    "Messaging provider webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize message and opt-out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize message and opt-out": {
+      "main": [
+        [
+          {
+            "node": "Resolve provider tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve provider tenant": {
+      "main": [
+        [
+          {
+            "node": "Bind tenant context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist inbound message": {
+      "main": [
+        [
+          {
+            "node": "Should run AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge message": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    },
+    "AI Conversation Engine": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bind tenant context": {
+      "main": [
+        [
+          {
+            "node": "Persist inbound message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should run AI": {
+      "main": [
+        [
+          {
+            "node": "AI Conversation Engine",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acknowledge message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "WhatsApp/Twilio/Meta inbound adapter: native Meta envelope expand, persist, opt-out, delivery status, then Workflow 16.",
+    "workflowReferences": [
+      "AiConvEngine16Aether01"
+    ]
+  },
+  "tags": []
+}

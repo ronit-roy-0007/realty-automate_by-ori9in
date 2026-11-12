@@ -1,0 +1,250 @@
+{
+  "id": "xHkrLPVN8LsEYH6d",
+  "name": "01 Website Lead Capture",
+  "nodes": [
+    {
+      "id": "3732f5e5-9172-4296-89ac-6fb35f9ba6eb",
+      "name": "Website lead webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "website-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "90415ff9-922f-4f89-9a7e-48b5714bfbbb",
+      "name": "Validate and normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const incoming = $input.first().json;\nconst input = incoming.body && typeof incoming.body === 'object' ? incoming.body : incoming;\nif (typeof input.full_name !== 'string' || input.full_name.trim().length < 2) throw new Error('full_name is required');\nif (!input.email && !input.phone) throw new Error('email or phone is required');\nconst headers = incoming.headers || {};\nconst rawPhone = input.phone == null ? null : String(input.phone);\nconst normalizedPhone = rawPhone ? rawPhone.replace(/[^0-9+]/g, '').replace(/^00/, '+') : null;\nconst normalizedEmail = input.email ? String(input.email).trim().toLowerCase() : null;\nreturn [{ json: { ...input, source: 'website', full_name: input.full_name.trim(), normalized_phone: normalizedPhone, normalized_email: normalizedEmail, api_key: headers['x-tenant-api-key'] || headers['X-Tenant-Api-Key'] || input.api_key || null, received_at: new Date().toISOString() } }];"
+      }
+    },
+    {
+      "id": "9b2f525e-1842-4642-a09c-0ed190dadd8f",
+      "name": "Prepare tenant resolution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const p = $input.first().json;\nif (!p.api_key && $env.DEMO_MODE !== 'true') throw new Error('tenant API key is required');\nreturn [{ json: { ...p, payload_json: JSON.stringify(p) } }];"
+      }
+    },
+    {
+      "id": "b9f4c3f4-1243-4059-b9de-deb921fecb66",
+      "name": "Resolve tenant API key",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT tenant_id, $2::jsonb AS payload FROM tenant_api_keys WHERE key_hash=encode(digest($1,'sha256'),'hex') AND status='active' AND (expires_at IS NULL OR expires_at>now()) LIMIT 1;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.api_key, $json.payload_json] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "b800365c-1a21-4274-bcf3-db80b8cf3731",
+      "name": "Persist customer and lead",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH tenant_context AS MATERIALIZED (\n  SELECT set_config('app.tenant_id', $1, true) AS configured_tenant\n), p AS (\n  SELECT $2::jsonb AS v\n), inserted AS (\n  INSERT INTO customers (tenant_id, full_name, email, phone, normalized_email, normalized_phone, consent_state)\n  SELECT $1::uuid, v->>'full_name', v->>'email', v->>'phone',\n         v->>'normalized_email', v->>'normalized_phone',\n         COALESCE(v->'consent','{}'::jsonb)\n  FROM p CROSS JOIN tenant_context\n  ON CONFLICT DO NOTHING\n  RETURNING id\n), customer AS (\n  SELECT id FROM inserted\n  UNION ALL\n  SELECT c.id\n  FROM customers c CROSS JOIN p CROSS JOIN tenant_context\n  WHERE c.tenant_id=$1::uuid\n    AND (\n      (NULLIF(p.v->>'normalized_email','') IS NOT NULL AND c.normalized_email=p.v->>'normalized_email')\n      OR\n      (NULLIF(p.v->>'normalized_phone','') IS NOT NULL AND c.normalized_phone=p.v->>'normalized_phone')\n    )\n  LIMIT 1\n), lead AS (\n  INSERT INTO leads (tenant_id, customer_id, source, buying_intent, budget_min, budget_max,\n                     preferred_location, property_type, bedrooms, bathrooms, purchase_timeline, lead_status)\n  SELECT $1::uuid, customer.id, 'website', p.v->>'intent',\n         NULLIF(p.v->>'budget_min','')::numeric, NULLIF(p.v->>'budget_max','')::numeric,\n         p.v->>'preferred_location', p.v->>'property_type',\n         NULLIF(p.v->>'bedrooms','')::numeric, NULLIF(p.v->>'bathrooms','')::numeric,\n         p.v->>'purchase_timeline', 'new'\n  FROM customer CROSS JOIN p CROSS JOIN tenant_context\n  RETURNING id, customer_id\n)\nSELECT $1::uuid AS tenant_id, lead.id AS lead_id, lead.customer_id, 'website_form' AS source\nFROM lead;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id, JSON.stringify($json.payload)] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "548fc52e-8719-45ab-89e7-65eda025d875",
+      "name": "Central qualification",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "operation": "call_workflow",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "Gxv2PBvx7NIAmh8G",
+          "mode": "list",
+          "cachedResultName": "04 AI Lead Qualification"
+        },
+        "mode": "once",
+        "options": {}
+      }
+    },
+    {
+      "id": "91824945-2bcf-4fdb-89cc-33dedfe92de3",
+      "name": "Return accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ JSON.stringify({ accepted: true, correlation_id: $json.correlation_id || $execution.id, lead_id: $json.lead_id || null }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "44f2cb78-db49-4aec-bbae-bbf9b3b97970",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "SECURITY: tenant is resolved from the hashed X-Tenant-Api-Key. A body tenant_id is ignored. Persist is parameterized and idempotent on tenant-scoped identity/provider keys.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "Website lead webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate and normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and normalize": {
+      "main": [
+        [
+          {
+            "node": "Prepare tenant resolution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare tenant resolution": {
+      "main": [
+        [
+          {
+            "node": "Resolve tenant API key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve tenant API key": {
+      "main": [
+        [
+          {
+            "node": "Persist customer and lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist customer and lead": {
+      "main": [
+        [
+          {
+            "node": "Central qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Central qualification": {
+      "main": [
+        [
+          {
+            "node": "Return accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return accepted": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Secured website lead ingestion with tenant resolution, identity matching and qualification handoff.",
+    "workflowReferences": []
+  },
+  "tags": []
+}

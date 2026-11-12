@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/messaging_webhook.json",
+  "title": "Normalized messaging webhook envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "event_id", "event_type", "message"],
+  "properties": {
+    "provider": { "type": "string", "enum": ["twilio", "whatsapp"] },
+    "event_id": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "event_type": { "type": "string", "enum": ["inbound_message", "delivery_status", "opt_out"] },
+    "received_at": { "type": "string", "format": "date-time" },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["external_message_id", "from", "channel", "body"],
+      "properties": {
+        "external_message_id": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "conversation_id": { "type": ["string", "null"], "maxLength": 300 },
+        "from": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "to": { "type": ["string", "null"], "maxLength": 100 },
+        "channel": { "type": "string", "enum": ["whatsapp", "sms"] },
+        "body": { "type": "string", "maxLength": 10000 },
+        "delivery_status": { "type": ["string", "null"], "enum": ["received", "sent", "delivered", "read", "failed", null] },
+        "opt_in": { "type": ["boolean", "null"] }
+      }
+    }
+  }
+}

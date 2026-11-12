@@ -1,0 +1,155 @@
+{
+  "id": "kls1yHYximhdUpQK",
+  "name": "13 Dashboard API",
+  "nodes": [
+    {
+      "id": "bc5013b6-4f83-4e3c-97dc-e52fa132c8b1",
+      "name": "Authenticated dashboard API",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "dashboard/:resource",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "25daba0d-cd0e-45b3-8ff8-39518938afab",
+      "name": "Authorize and allowlist resource",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const resource=String($json.params?.resource||$json.query?.resource||'overview');\nconst allowed=['overview','leads','customers','appointments','followups','properties','assignments','score-history','analytics','reports'];\nif(!allowed.includes(resource)) throw new Error('Unsupported dashboard resource');\nif(!$json.tenant_id && $env.DEMO_MODE!=='true') throw new Error('Authenticated tenant context is required');\nreturn [{json:{...$json,resource}}];"
+      }
+    },
+    {
+      "id": "3bdd7d4d-4dc4-479d-9c55-d02a11e3d375",
+      "name": "Query tenant-scoped dashboard data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT set_config('app.tenant_id',$1,false); SELECT $2 AS resource, jsonb_build_object('total_leads',(SELECT count(*) FROM leads WHERE tenant_id=$1::uuid),'hot',(SELECT count(*) FROM leads WHERE tenant_id=$1::uuid AND intent_category='HOT'),'medium',(SELECT count(*) FROM leads WHERE tenant_id=$1::uuid AND intent_category='MEDIUM'),'cold',(SELECT count(*) FROM leads WHERE tenant_id=$1::uuid AND intent_category='COLD'),'recent_leads',(SELECT COALESCE(jsonb_agg(to_jsonb(l) ORDER BY l.created_at DESC),'[]'::jsonb) FROM (SELECT id,source,intent_category,intent_score,lead_status,created_at FROM leads WHERE tenant_id=$1::uuid ORDER BY created_at DESC LIMIT 25) l)) AS data;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.resource] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "99591de8-cdb9-4d1f-8d0a-91676130dd75",
+      "name": "Return dashboard JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "bf7b1cab-537d-4d76-81f6-52ac09ee2ace",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "This API is tenant-scoped and allowlisted. Replace the demo tenant fallback with authenticated session/API-key middleware before exposure. Never return database credentials, secret_ref values or provider tokens.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "Authenticated dashboard API": {
+      "main": [
+        [
+          {
+            "node": "Authorize and allowlist resource",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorize and allowlist resource": {
+      "main": [
+        [
+          {
+            "node": "Query tenant-scoped dashboard data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query tenant-scoped dashboard data": {
+      "main": [
+        [
+          {
+            "node": "Return dashboard JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return dashboard JSON": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Legacy n8n dashboard webhook. Production dashboard data is served by the Aether Realty API (backend/) so realtors never need to open n8n.",
+    "workflowReferences": []
+  },
+  "tags": []
+}

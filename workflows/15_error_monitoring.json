@@ -1,0 +1,160 @@
+{
+  "id": "hSCuR3Ayv2m3DOfR",
+  "name": "15 Error Monitoring",
+  "nodes": [
+    {
+      "id": "2b57a40e-9724-4f15-8e77-47cf6b924938",
+      "name": "n8n error trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d31755a3-c21f-4720-a525-bc2e9190caf3",
+      "name": "Redact and classify error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x=$json;\nconst message=String(x.execution?.error?.message||x.error?.message||'Unknown n8n error');\nreturn [{json:{tenant_id:x.tenant_id||$env.ERROR_TENANT_ID||null,source_type:'n8n_execution',error_code:x.execution?.error?.name||'N8N_ERROR',error_message:message.slice(0,2000),payload_reference:{workflow:x.workflow?.name||null,execution_id:x.execution?.id||null},retryable:/timeout|429|temporar|503|network/i.test(message)}}];"
+      }
+    },
+    {
+      "id": "ce896acd-2bbb-4e85-95ba-59792af103c5",
+      "name": "Persist dead-letter event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT CASE WHEN $1 IS NULL THEN NULL ELSE set_config('app.tenant_id',$1,false) END; INSERT INTO dead_letter_events (tenant_id,source_type,payload_reference,error_code,error_message,status) VALUES ($1::uuid,$2,$3::jsonb,$4,$5,'open') RETURNING id;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.source_type,JSON.stringify($json.payload_reference),$json.error_code,$json.error_message] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "d6d688de-5fb9-4ef8-9dff-d869fa464d37",
+      "name": "Alert administrator",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $env.ADMIN_ALERT_EMAIL }}",
+        "subject": "n8n real-estate automation failure",
+        "emailType": "text",
+        "message": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "id": "c0fa5c39-cf24-45a5-896d-906a131bd7ba",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "Do not blindly retry sends or calendar writes. Record the redacted event in dead_letter_events, classify retryability, alert an administrator and require a controlled replay with the original idempotency key.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "n8n error trigger": {
+      "main": [
+        [
+          {
+            "node": "Redact and classify error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redact and classify error": {
+      "main": [
+        [
+          {
+            "node": "Persist dead-letter event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist dead-letter event": {
+      "main": [
+        [
+          {
+            "node": "Alert administrator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert administrator": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Central error, retryability, dead-letter and alert workflow.",
+    "workflowReferences": []
+  },
+  "tags": []
+}

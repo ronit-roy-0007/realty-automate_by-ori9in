@@ -1,0 +1,17 @@
+{
+  "provider": "retell",
+  "event_id": "retell-event-demo-001",
+  "event_type": "call_completed",
+  "received_at": "2026-11-03T10:05:00Z",
+  "call": {
+    "provider_call_id": "retell-call-demo-001",
+    "status": "completed",
+    "from_phone": "+12145550112",
+    "to_phone": "+12145550100",
+    "duration_seconds": 420,
+    "transcript": "My name is David. I am just exploring and have not decided when to buy.",
+    "summary": "Caller is exploring; budget and timeline unknown.",
+    "recording_reference": null,
+    "raw_extracted_data": {}
+  }
+}

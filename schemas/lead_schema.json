@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/lead_schema.json",
+  "title": "Qualified lead",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tenant_id", "customer_id", "source", "intent_category", "intent_score", "intent_confidence", "classification_provisional", "scoring_version"],
+  "properties": {
+    "tenant_id": { "type": "string", "format": "uuid" },
+    "customer_id": { "type": "string", "format": "uuid" },
+    "source": { "type": "string", "enum": ["website", "voice", "whatsapp", "sms", "email", "referral", "other"] },
+    "intent_category": { "type": "string", "enum": ["HOT", "MEDIUM", "COLD"] },
+    "intent_score": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "intent_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "classification_provisional": { "type": "boolean" },
+    "scoring_version": { "type": "string", "minLength": 1 },
+    "evidence": { "type": "array", "items": { "type": "string" } },
+    "unknown_fields": { "type": "array", "items": { "type": "string" } }
+  }
+}

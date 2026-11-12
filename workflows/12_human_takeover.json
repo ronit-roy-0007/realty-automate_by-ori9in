@@ -1,0 +1,235 @@
+{
+  "id": "RKuXHPStaxNTvnQw",
+  "name": "12 Human Takeover",
+  "nodes": [
+    {
+      "id": "2e2dd250-ae8d-414c-815c-2048da4aecdd",
+      "name": "Human takeover webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "human-takeover",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "66220c63-0753-4a82-9b95-9aa8e4f10423",
+      "name": "Detect escalation and state transition",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x=$json;\nconst text=String(x.message_content||x.text||x.reply||'').toLowerCase();\nconst explicit=/(human|agent|person|representative|speak to someone|manager|live agent|real person)/.test(text);\nconst lowConfidence=Number(x.intent_confidence||1)<0.55;\nconst complex=Boolean(x.sensitive_request||x.complex_question);\nconst resume=Boolean(x.resume_ai);\nconst requested=resume?false:(explicit||lowConfidence||complex||Boolean(x.force_human)||x.human_takeover===true);\nreturn [{json:{\n  ...x,\n  tenant_id: x.tenant_id,\n  conversation_id: x.conversation_id,\n  lead_id: x.lead_id,\n  customer_id: x.customer_id,\n  conversation_status: requested?'human_requested':(resume?'ai_resumed':(x.conversation_status||'ai_active')),\n  human_takeover: requested,\n  force_human: requested,\n  resume_ai: resume,\n  agent_email: x.agent_email || null,\n  escalation_reason: requested?(x.escalation_reason||(explicit?'explicit_request':lowConfidence?'low_confidence':'complex_or_sensitive')):null\n}}];"
+      }
+    },
+    {
+      "id": "9084ddf1-71f6-44b4-91dd-1f90201752cf",
+      "name": "Pause AI and notify agent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT set_config('app.tenant_id',$1,false);\nUPDATE conversations SET conversation_status=CASE WHEN $3::boolean THEN 'human_requested' ELSE 'ai_resumed' END,human_takeover=$3::boolean,updated_at=now() WHERE tenant_id=$1::uuid AND id=$2::uuid;\nINSERT INTO audit_logs (tenant_id,actor_type,action,entity_type,entity_id,details) VALUES ($1::uuid,'system','conversation_state_changed','conversation',$2::uuid,$4::jsonb);\nSELECT $2::uuid AS conversation_id, $3::boolean AS human_takeover, $1::uuid AS tenant_id,\n  COALESCE(NULLIF($5, ''), a.email) AS agent_email, a.name AS agent_name, a.phone AS agent_phone\nFROM conversations c\nLEFT JOIN leads l ON l.id = c.lead_id AND l.tenant_id = c.tenant_id\nLEFT JOIN agents a ON a.id = COALESCE(c.assigned_agent_id, l.assigned_agent_id) AND a.tenant_id = c.tenant_id\nWHERE c.tenant_id = $1::uuid AND c.id = $2::uuid;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.conversation_id,$json.human_takeover,JSON.stringify({reason:$json.escalation_reason}),$json.agent_email || ''] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "2ef5781d-a57e-4cf7-94ad-44ba6ee06c18",
+      "name": "Notify assigned agent",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.agent_email }}",
+        "subject": "Human takeover requested",
+        "emailType": "text",
+        "message": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "id": "d4e5f6a7-b8c9-4012-e456-789abcdef012",
+      "name": "Has agent email",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        650,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5f6a7b8-c9d0-4123-f567-89abcdef0123",
+              "leftValue": "={{ $json.agent_email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "58029a96-275f-4418-ba48-6543a13f8846",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "State machine: AI_ACTIVE → HUMAN_REQUESTED → HUMAN_ACTIVE → WAITING_FOR_CUSTOMER → AI_RESUMED → CLOSED. The AI path must check human_takeover before generating any outbound reply.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    },
+    {
+      "id": "c3d4e5f6-a7b8-4901-c234-56789abcdef0",
+      "name": "When called by another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    }
+  ],
+  "connections": {
+    "Human takeover webhook": {
+      "main": [
+        [
+          {
+            "node": "Detect escalation and state transition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect escalation and state transition": {
+      "main": [
+        [
+          {
+            "node": "Pause AI and notify agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pause AI and notify agent": {
+      "main": [
+        [
+          {
+            "node": "Has agent email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has agent email": {
+      "main": [
+        [
+          {
+            "node": "Notify assigned agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Notify assigned agent": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    },
+    "When called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Detect escalation and state transition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Human takeover via webhook or sub-workflow: pause or resume AI, persist tenant/conversation ids, email assigned agent when present.",
+    "workflowReferences": []
+  },
+  "tags": []
+}

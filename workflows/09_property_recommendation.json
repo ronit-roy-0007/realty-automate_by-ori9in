@@ -1,0 +1,127 @@
+{
+  "id": "2qJjBMx9LE3LBmJu",
+  "name": "09 Property Recommendation",
+  "nodes": [
+    {
+      "id": "494c3c0d-9344-4505-895c-89e737988dc9",
+      "name": "When called by another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "events": "worklfow_call",
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "ad5ac601-858f-4595-833a-ad262dfbcd8c",
+      "name": "Query verified inventory",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT set_config('app.tenant_id',$1,false); SELECT id,property_name,external_listing_id,property_type,address,city,state,price,bedrooms,bathrooms,description,features,availability_status,listing_url FROM properties WHERE tenant_id=$1::uuid AND availability_status IN ('available','pending') AND ($2::text IS NULL OR city ILIKE '%'||$2||'%') AND ($3::text IS NULL OR property_type=$3) AND ($4::numeric IS NULL OR price >= $4) AND ($5::numeric IS NULL OR price <= $5) AND ($6::numeric IS NULL OR bedrooms >= $6) AND ($7::numeric IS NULL OR bathrooms >= $7) ORDER BY CASE WHEN availability_status='available' THEN 0 ELSE 1 END, price NULLS LAST LIMIT 20;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.preferred_location || null,$json.property_type || null,$json.budget_min || null,$json.budget_max || null,$json.bedrooms || null,$json.bathrooms || null] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "bc377c59-a642-41b8-8d15-5f3dfdb0663b",
+      "name": "Rank verified listings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const requested=$('When called by another workflow').item.json;\nconst rows=items.filter(i=>i.json.availability_status==='available'||i.json.availability_status==='pending');\nreturn [{json:{...requested,recommendations:rows.map(i=>({id:i.json.id,name:i.json.property_name,price:i.json.price,availability_status:i.json.availability_status,listing_url:i.json.listing_url,match_reason:'Matched database requirements; verify availability again before presenting as available.'}))}}];"
+      }
+    },
+    {
+      "id": "a6049155-0543-4bcd-be14-18273d4a6de6",
+      "name": "Implementation notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "The database determines which listings exist and their availability. AI may explain a match but cannot invent, alter or promote an unavailable listing.",
+        "height": 180,
+        "width": 600,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "When called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Query verified inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query verified inventory": {
+      "main": [
+        [
+          {
+            "node": "Rank verified listings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rank verified listings": {
+      "main": [
+        []
+      ]
+    },
+    "Implementation notes": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Tenant-scoped verified property matching and ranking.",
+    "workflowReferences": []
+  },
+  "tags": []
+}

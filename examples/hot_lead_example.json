@@ -1,0 +1,17 @@
+{
+  "buying_intent": "buy",
+  "timeline": "within_30_days",
+  "budget_min": 400000,
+  "budget_max": 450000,
+  "preferred_location": "Dallas",
+  "property_type": "single_family",
+  "bedrooms": 3,
+  "bathrooms": 2,
+  "financial_readiness": "preapproved",
+  "decision_readiness": "ready_for_viewing",
+  "confidence": 0.92,
+  "known_facts": ["Customer stated they are ready to buy."],
+  "unknown_fields": [],
+  "evidence": ["Customer-provided website inquiry."],
+  "needs_human_review": false
+}

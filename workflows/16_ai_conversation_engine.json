@@ -1,0 +1,874 @@
+{
+  "id": "AiConvEngine16Aether01",
+  "name": "16 AI Conversation Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "b10b4aa9-270c-46bf-9f7a-e8765e0e2d8d",
+      "name": "When called by Workflow 03",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2a5928c4-adb0-4a52-a53b-1278127225a1",
+              "leftValue": "={{ $json.is_new_message === true && $json.human_takeover !== true && $json.event_type === 'inbound_message' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "2800959c-60f9-4f91-8914-173436a4fa25",
+      "name": "Check duplicate and takeover",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH tenant_context AS MATERIALIZED (\n  SELECT set_config('app.tenant_id', $1, true) AS configured_tenant\n), ctx AS (\n  SELECT c.id AS conversation_id, c.tenant_id, c.customer_id, c.lead_id, c.channel, c.human_takeover,\n         cu.full_name, cu.phone, cu.email, cu.normalized_phone, t.name AS agency_name, t.business_phone, t.configuration\n  FROM conversations c\n  JOIN customers cu ON cu.id = c.customer_id\n  JOIN tenants t ON t.id = c.tenant_id\n  CROSS JOIN tenant_context\n  WHERE c.tenant_id = $1::uuid AND c.id = $2::uuid\n  LIMIT 1\n), hist AS (\n  SELECT jsonb_agg(jsonb_build_object('direction', m.direction, 'text', m.message_content, 'at', m.created_at) ORDER BY m.created_at ASC) AS history\n  FROM (\n    SELECT * FROM messages\n    WHERE tenant_id = $1::uuid AND conversation_id = $2::uuid\n    ORDER BY created_at DESC\n    LIMIT 20\n  ) m\n)\nSELECT ctx.*, COALESCE(hist.history, '[]'::jsonb) AS history,\n  (SELECT jsonb_build_object(\n     'intent', l.buying_intent, 'lead_intent', l.lead_intent, 'budget_min', l.budget_min, 'budget_max', l.budget_max,\n     'location', l.preferred_location, 'property_type', l.property_type,\n     'bedrooms', l.bedrooms, 'bathrooms', l.bathrooms, 'timeline', l.purchase_timeline,\n     'qualification_status', l.qualification_status\n   ) FROM leads l WHERE l.id = ctx.lead_id AND l.tenant_id = ctx.tenant_id) AS lead_profile\nFROM ctx CROSS JOIN hist;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.conversation_id] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "id": "ec41da69-f762-4321-a1c2-4ab55f27fddb",
+      "name": "Load conversation context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const ctx = $input.first().json;\nconst incoming = $('When called by Workflow 03').first().json;\nconst history = Array.isArray(ctx.history) ? ctx.history : [];\nconst config = ctx.configuration || {};\nconst agencyInfo = config.agency_profile || {};\nconst latest = incoming.message_content || incoming.message?.body || incoming.body || '';\nconst channel = incoming.channel || ctx.channel || 'whatsapp';\nconst customerPhone = incoming.customer_phone || ctx.phone || ctx.normalized_phone || incoming.message?.from || '';\nconst prompt = `You are the helpful, professional real-estate assistant for ${ctx.agency_name || 'the real estate agency'}. Reply in concise natural language suitable for ${channel}. Reply in the same language the customer used. Ask at most ONE useful question per turn. Do not claim a property is available, quote unverified prices, provide legal/financial advice, or invent agency policies. If you do not know, say so and offer a human agent. If the customer requests a human, is distressed, asks for negotiation/legal/financial advice, or the matter is sensitive, set escalate=true and politely offer handoff. Do not assess or infer protected characteristics or Fair Housing attributes. Extract only facts the customer voluntarily states. Do not classify a lead, assign temperature, or invent a score.\nAgency information (only use if present): ${JSON.stringify(agencyInfo)}\nBusiness hours: ${JSON.stringify(config.business_hours || {})}\nGreeting: ${config.greeting || ''}\nKnown lead profile: ${JSON.stringify(ctx.lead_profile || {})}\nRecent conversation (oldest first): ${JSON.stringify(history)}\nLatest customer message: ${latest}\nReturn ONLY JSON: {\"reply\":\"...\",\"escalate\":false,\"escalation_reason\":null,\"facts\":{\"buying_intent\":null,\"budget_min\":null,\"budget_max\":null,\"preferred_location\":null,\"property_type\":null,\"bedrooms\":null,\"bathrooms\":null,\"purchase_timeline\":null}}. Use null for unknown facts.`;\nreturn [{ json: {\n  ...ctx,\n  ...incoming,\n  agency_name: ctx.agency_name,\n  channel,\n  customer_phone: customerPhone,\n  message_content: latest,\n  provider: incoming.provider || ctx.provider || 'twilio',\n  lead_id: incoming.lead_id || ctx.lead_id,\n  tenant_id: incoming.tenant_id || ctx.tenant_id,\n  conversation_id: incoming.conversation_id || ctx.conversation_id,\n  prompt,\n} }];"
+      },
+      "id": "fda4f984-95f2-4a33-8bf5-0a0d1f22e29a",
+      "name": "Prepare conversation prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://generativelanguage.googleapis.com/v1beta/models/' + $env.GEMINI_MODEL + ':generateContent' }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({contents:[{parts:[{text:$json.prompt}]}],generationConfig:{responseMimeType:\"application/json\",temperature:0.3}}) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "1d7736a3-f5d4-4670-84a8-c9a781c6f482",
+      "name": "Gemini conversation response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        300
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const base = $('Prepare conversation prompt').first().json;\nconst config = base.configuration || {};\nconst fallback = config.fallback_message || 'I am having trouble responding right now. A team member will contact you shortly.';\nconst rawInput = $input.first().json || {};\nconst raw = rawInput.candidates?.[0]?.content?.parts?.[0]?.text\n  || (Array.isArray(rawInput.candidates?.[0]?.content?.parts) ? rawInput.candidates[0].content.parts.map((p) => p.text || '').join('') : '');\nfunction detectHuman(text) {\n  return /\\b(human|agent|person|representative|speak to someone|talk to (a |an )?person|manager|real person|live agent)\\b/i.test(String(text || ''));\n}\nif (!raw || !String(raw).trim()) {\n  return [{ json: { ...base, reply: fallback, escalate: true, escalation_reason: 'empty_gemini_response', facts: {} } }];\n}\nlet parsed;\ntry {\n  let text = String(raw).trim().replace(/^```(?:json)?\\s*/i, '').replace(/```$/i, '').trim();\n  try {\n    parsed = JSON.parse(text);\n  } catch {\n    const start = text.indexOf('{');\n    const end = text.lastIndexOf('}');\n    parsed = start >= 0 && end > start ? JSON.parse(text.slice(start, end + 1)) : null;\n  }\n} catch (error) {\n  parsed = null;\n}\nif (!parsed || typeof parsed !== 'object') {\n  return [{ json: { ...base, reply: fallback, escalate: true, escalation_reason: 'invalid_gemini_json', facts: {} } }];\n}\nconst reply = String(parsed.reply || '').trim() || fallback;\nconst escalate = Boolean(parsed.escalate) || detectHuman(base.message_content);\nreturn [{ json: { ...base, reply, escalate, escalation_reason: parsed.escalation_reason || (escalate ? 'customer_requested_human' : null), facts: parsed.facts && typeof parsed.facts === 'object' ? parsed.facts : {} } }];\n"
+      },
+      "id": "b8007de6-6adf-4e3d-a0b4-2c17647ade76",
+      "name": "Parse AI response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "38757e4e-17ee-43d9-9ec7-f8d53f4434c5",
+              "leftValue": "={{ $json.escalate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "ef2b9801-6777-4647-ae2e-bf6f43369b06",
+      "name": "Escalation requested",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH tenant_context AS MATERIALIZED (\n  SELECT set_config('app.tenant_id', $1, true) AS configured_tenant\n), updated AS (\n  UPDATE conversations\n  SET human_takeover = true, conversation_status = 'human_requested', updated_at = now()\n  FROM tenant_context\n  WHERE conversations.tenant_id = $1::uuid AND conversations.id = $2::uuid\n  RETURNING conversations.id AS conversation_id, conversations.tenant_id, conversations.human_takeover, conversations.conversation_status, conversations.lead_id, conversations.customer_id\n)\nSELECT updated.*, a.email AS agent_email, a.name AS agent_name, a.phone AS agent_phone\nFROM updated\nLEFT JOIN leads l ON l.id = updated.lead_id AND l.tenant_id = updated.tenant_id\nLEFT JOIN agents a ON a.id = COALESCE(l.assigned_agent_id) AND a.tenant_id = updated.tenant_id;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.conversation_id] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "id": "f08ca528-2116-4b40-a542-0db2989ef4c6",
+      "name": "Set human takeover",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1560,
+        120
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6d811621-669c-40c7-ac7e-cee4707008e0",
+              "leftValue": "={{ $json.provider }}",
+              "rightValue": "twilio",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "09e8fa3f-5323-44db-bbab-563760e21632",
+      "name": "Is Twilio provider",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.twilio.com/2010-04-01/Accounts/' + $env.TWILIO_ACCOUNT_SID + '/Messages.json' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "From",
+              "value": "={{ ($json.channel === 'whatsapp' ? 'whatsapp:' : '') + (($json.channel === 'whatsapp' ? $env.TWILIO_WHATSAPP_FROM : $env.TWILIO_SMS_FROM) || $env.TWILIO_WHATSAPP_FROM || '') }}"
+            },
+            {
+              "name": "To",
+              "value": "={{ ($json.channel === 'whatsapp' ? 'whatsapp:' : '') + String($json.customer_phone || '').replace(/^whatsapp:/,'') }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.reply }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "ed610f82-7bba-4944-8d7e-14718f13b803",
+      "name": "Send via Twilio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        340
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/' + ($env.META_GRAPH_API_VERSION || 'v23.0') + '/' + $env.META_PHONE_NUMBER_ID + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ \"Bearer \" + $env.META_WHATSAPP_ACCESS_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({messaging_product:\"whatsapp\",to:$json.customer_phone.replace(\"+\",\"\"),type:\"text\",text:{body:$json.reply}}) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "9dbcac08-3c42-4517-8682-dba3f55cdcfd",
+      "name": "Send via Meta Cloud API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        520
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const base = $('Parse AI response').first().json;\nconst response = $input.first().json || {};\nconst providerId = response.sid || response.messages?.[0]?.id || null;\nconst statusCode = Number(response.status || response.statusCode || response.httpStatus || 0);\nconst failed = !providerId && (\n  Boolean(response.error)\n  || Boolean(response.error_message)\n  || statusCode >= 400\n  || (response.code != null && Number(response.code) >= 20000)\n  || Boolean(response.message && !providerId && (response.status >= 400 || response.code))\n);\nconst deliveryStatus = providerId ? 'sent' : 'failed';\nreturn [{ json: {\n  ...base,\n  provider_message_id: providerId || ('evt-out:' + String(base.event_id || '')),\n  delivery_status: deliveryStatus,\n  send_failed: Boolean(failed || !providerId),\n} }];\n"
+      },
+      "id": "f53995b3-6c9c-4cad-9969-7e7b9c6d0672",
+      "name": "Prepare outbound record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2020,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH tenant_context AS MATERIALIZED (\n  SELECT set_config('app.tenant_id', $1, true) AS configured_tenant\n)\nINSERT INTO messages (tenant_id, conversation_id, direction, channel, message_content, external_message_id, delivery_status)\nSELECT $1::uuid, $2::uuid, 'outbound', $3, $4, NULLIF($5, ''), COALESCE(NULLIF($6, ''), 'failed')\nFROM tenant_context\nWHERE $4 IS NOT NULL AND length(trim($4)) > 0\nON CONFLICT (tenant_id, channel, external_message_id) WHERE external_message_id IS NOT NULL\nDO NOTHING;\nUPDATE conversations SET last_message_at = now(), updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid;\nSELECT $1::uuid AS tenant_id, $2::uuid AS conversation_id, $7::text AS event_id, $8::text AS event_type, $4::text AS reply, $6::text AS delivery_status;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id,$json.conversation_id,$json.channel,$json.reply,$json.provider_message_id,$json.delivery_status,$json.event_id,$json.event_type] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "id": "e99980cc-0453-4fd0-9005-3d2405bf583b",
+      "name": "Save outbound message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2240,
+        420
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "c91e4b77-2a18-4d3f-9c0e-7b6a5d4c3e21",
+      "name": "Restore conversation payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const base = $('Parse AI response').first().json;\nlet takeover = {};\ntry { takeover = $('Set human takeover').first().json || {}; } catch {}\nreturn [{ json: {\n  ...base,\n  human_takeover: true,\n  conversation_status: 'human_requested',\n  force_human: true,\n  tenant_id: takeover.tenant_id || base.tenant_id,\n  conversation_id: takeover.conversation_id || base.conversation_id,\n  lead_id: takeover.lead_id || base.lead_id,\n  customer_id: takeover.customer_id || base.customer_id,\n  agent_email: takeover.agent_email || base.agent_email || null,\n  agent_name: takeover.agent_name || null,\n  agent_phone: takeover.agent_phone || null,\n} }];"
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://generativelanguage.googleapis.com/v1beta/models/' + $env.GEMINI_FALLBACK_MODEL + ':generateContent' }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({contents:[{parts:[{text:$json.prompt}]}],generationConfig:{responseMimeType:\"application/json\",temperature:0.3}}) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-e5f6-4789-a012-3456789abcde",
+      "name": "Gemini fallback conversation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        480
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 15000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b2c3d4e5-f6a7-4890-b123-456789abcdef",
+      "name": "Notify human takeover",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        120
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "call_workflow",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "RKuXHPStaxNTvnQw",
+          "mode": "id",
+          "cachedResultName": "12 Human Takeover"
+        },
+        "mode": "once",
+        "options": {}
+      }
+    },
+    {
+      "id": "c3d4e5f6-a7b8-4901-d345-6789abcdef01",
+      "name": "Has Gemini fallback model",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        620
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f1a2b3c4-d5e6-4789-8abc-def012345679",
+              "leftValue": "={{ $env.GEMINI_FALLBACK_MODEL }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d0e1f2a3-b4c5-4678-9012-sanitizefacts01",
+      "name": "Sanitize extracted facts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1230,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const base = $('Parse AI response').first().json;\nconst extracted = base.facts && typeof base.facts === 'object' ? base.facts : {};\nconst BUYING = new Set(['buy', 'sell', 'rent', 'rent_out', 'invest', 'property_inquiry', 'general_inquiry']);\nconst TIMELINES = new Set(['within_30_days', '31_to_90_days', '3_to_6_months', '6_to_12_months', 'over_12_months', 'undecided']);\nconst PROPERTY = {\n  house: 'single_family', home: 'single_family', single_family: 'single_family',\n  condo: 'condo', condominium: 'condo', townhome: 'townhome', townhouse: 'townhome',\n  apartment: 'apartment', duplex: 'multi_family', multi_family: 'multi_family', land: 'land', commercial: 'commercial',\n};\nfunction empty(v) { return v === null || v === undefined || v === '' || v === 'unknown' || v === 'null'; }\nfunction text(v, max) {\n  if (empty(v)) return null;\n  const s = String(v).trim().replace(/\\s+/g, ' ');\n  return s && s.length <= max ? s : null;\n}\nfunction num(v, min, max) {\n  if (empty(v)) return null;\n  let n = v;\n  if (typeof n === 'string') {\n    const cleaned = n.replace(/[$,\\s]/g, '');\n    if (!cleaned || /[^0-9.]/.test(cleaned)) return null;\n    n = Number(cleaned);\n  }\n  if (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max) return null;\n  return n;\n}\nfunction buying(v) {\n  if (empty(v)) return null;\n  const raw = String(v).trim().toLowerCase().replace(/[\\s-]+/g, '_');\n  if (BUYING.has(raw)) return raw;\n  if (raw === 'buying' || raw === 'purchase') return 'buy';\n  if (raw === 'selling' || raw === 'list') return 'sell';\n  if (raw === 'rental' || raw === 'tenant') return 'rent';\n  if (raw === 'landlord') return 'rent_out';\n  if (raw === 'investor') return 'invest';\n  return null;\n}\nfunction timeline(v) {\n  if (empty(v)) return null;\n  const raw = String(v).trim().toLowerCase().replace(/[\\s-]+/g, '_');\n  const aliases = { asap: 'within_30_days', immediately: 'within_30_days', this_month: 'within_30_days', six_months: '3_to_6_months', later: 'over_12_months' };\n  const mapped = aliases[raw] || raw;\n  return TIMELINES.has(mapped) ? mapped : null;\n}\nfunction propertyType(v) {\n  const s = text(v, 80);\n  if (!s) return null;\n  const key = s.toLowerCase().replace(/[_-]+/g, ' ').trim();\n  if (PROPERTY[key]) return PROPERTY[key];\n  const compact = key.replace(/\\s+/g, '_');\n  return PROPERTY[compact] || compact;\n}\nconst intentMap = { buy: 'BUY', sell: 'SELL', rent: 'RENT', rent_out: 'RENT_OUT', invest: 'INVEST' };\nconst buyingIntent = buying(extracted.buying_intent || extracted.lead_intent);\nlet budgetMin = num(extracted.budget_min, 0, 1e12);\nlet budgetMax = num(extracted.budget_max, 0, 1e12);\nif (budgetMin != null && budgetMax != null && budgetMax < budgetMin) {\n  budgetMin = null;\n  budgetMax = null;\n}\nconst facts = {\n  buying_intent: buyingIntent,\n  lead_intent: buyingIntent ? intentMap[buyingIntent] || null : null,\n  budget_min: budgetMin,\n  budget_max: budgetMax,\n  preferred_location: text(extracted.preferred_location, 120),\n  property_type: propertyType(extracted.property_type),\n  bedrooms: num(extracted.bedrooms, 0, 20),\n  bathrooms: num(extracted.bathrooms, 0, 20),\n  purchase_timeline: timeline(extracted.purchase_timeline || extracted.timeline),\n};\nconst known = Object.values(facts).filter((v) => v != null && v !== '').length;\nconst shouldQualify = Boolean(\n  facts.lead_intent\n  && ['BUY', 'SELL', 'RENT', 'RENT_OUT', 'INVEST'].includes(facts.lead_intent)\n  && known >= 3\n  && base.human_takeover !== true\n  && !base.escalate\n);\nreturn [{ json: { ...base, facts, should_qualify: shouldQualify, lead_id: base.lead_id } }];\n"
+      }
+    },
+    {
+      "id": "e1f2a3b4-c5d6-4789-0123-persistfacts01",
+      "name": "Persist customer facts",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1230,
+        420
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH tenant_context AS MATERIALIZED (\n  SELECT set_config('app.tenant_id', $1, true) AS configured_tenant\n), facts AS (\n  SELECT $3::jsonb AS v\n)\nUPDATE leads SET\n  buying_intent = COALESCE(NULLIF(facts.v->>'buying_intent', ''), buying_intent),\n  lead_intent = CASE\n    WHEN NULLIF(facts.v->>'lead_intent', '') IN ('BUY', 'SELL', 'RENT', 'RENT_OUT', 'INVEST') THEN facts.v->>'lead_intent'\n    ELSE lead_intent\n  END,\n  budget_min = COALESCE(NULLIF(facts.v->>'budget_min', '')::numeric, budget_min),\n  budget_max = COALESCE(NULLIF(facts.v->>'budget_max', '')::numeric, budget_max),\n  preferred_location = COALESCE(NULLIF(facts.v->>'preferred_location', ''), preferred_location),\n  property_type = COALESCE(NULLIF(facts.v->>'property_type', ''), property_type),\n  bedrooms = COALESCE(NULLIF(facts.v->>'bedrooms', '')::numeric, bedrooms),\n  bathrooms = COALESCE(NULLIF(facts.v->>'bathrooms', '')::numeric, bathrooms),\n  purchase_timeline = COALESCE(NULLIF(facts.v->>'purchase_timeline', ''), purchase_timeline),\n  updated_at = now()\nFROM facts, tenant_context\nWHERE leads.tenant_id = $1::uuid AND leads.id = $2::uuid\nRETURNING leads.id AS lead_id, leads.tenant_id, leads.buying_intent, leads.lead_intent,\n  leads.budget_min, leads.budget_max, leads.preferred_location, leads.property_type,\n  leads.bedrooms, leads.bathrooms, leads.purchase_timeline, leads.qualification_status;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.tenant_id, $json.lead_id, JSON.stringify($json.facts || {})] }}",
+          "replaceEmptyStrings": true
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_N8N_POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "f2a3b4c5-d6e7-4890-1234-restorefacts01",
+      "name": "Restore after facts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1230,
+        540
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const base = $('Sanitize extracted facts').first().json;\nlet persisted = {};\ntry { persisted = $input.first().json || {}; } catch {}\nreturn [{ json: { ...base, lead_id: persisted.lead_id || base.lead_id, persisted_facts: persisted } }];"
+      }
+    },
+    {
+      "id": "a3b4c5d6-e7f8-4901-2345-shouldqualify01",
+      "name": "Should qualify",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1450,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b4c5d6e7-f8a9-4012-3456-qualifycond01",
+              "leftValue": "={{ $json.should_qualify === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "c5d6e7f8-a9b0-4123-4567-qualifywf0401",
+      "name": "Qualify via Workflow 04",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1680,
+        540
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "call_workflow",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "Gxv2PBvx7NIAmh8G",
+          "mode": "id",
+          "cachedResultName": "04 AI Lead Qualification"
+        },
+        "mode": "once",
+        "options": {}
+      }
+    },
+    {
+      "id": "d6e7f8a9-b0c1-4234-5678-restorequal01",
+      "name": "Restore after qualification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        540
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const base = $('Restore after facts').first().json;\nreturn [{ json: { ...base } }];"
+      }
+    }
+  ],
+  "connections": {
+    "When called by Workflow 03": {
+      "main": [
+        [
+          {
+            "node": "Check duplicate and takeover",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check duplicate and takeover": {
+      "main": [
+        [
+          {
+            "node": "Load conversation context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Load conversation context": {
+      "main": [
+        [
+          {
+            "node": "Prepare conversation prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare conversation prompt": {
+      "main": [
+        [
+          {
+            "node": "Gemini conversation response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini conversation response": {
+      "main": [
+        [
+          {
+            "node": "Parse AI response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Gemini fallback model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI response": {
+      "main": [
+        [
+          {
+            "node": "Sanitize extracted facts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalation requested": {
+      "main": [
+        [
+          {
+            "node": "Set human takeover",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Should qualify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Twilio provider": {
+      "main": [
+        [
+          {
+            "node": "Send via Twilio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send via Meta Cloud API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via Twilio": {
+      "main": [
+        [
+          {
+            "node": "Prepare outbound record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via Meta Cloud API": {
+      "main": [
+        [
+          {
+            "node": "Prepare outbound record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare outbound record": {
+      "main": [
+        [
+          {
+            "node": "Save outbound message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set human takeover": {
+      "main": [
+        [
+          {
+            "node": "Restore conversation payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore conversation payload": {
+      "main": [
+        [
+          {
+            "node": "Notify human takeover",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Gemini fallback model": {
+      "main": [
+        [
+          {
+            "node": "Gemini fallback conversation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse AI response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini fallback conversation": {
+      "main": [
+        [
+          {
+            "node": "Parse AI response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse AI response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify human takeover": {
+      "main": [
+        [
+          {
+            "node": "Is Twilio provider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize extracted facts": {
+      "main": [
+        [
+          {
+            "node": "Persist customer facts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist customer facts": {
+      "main": [
+        [
+          {
+            "node": "Restore after facts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore after facts": {
+      "main": [
+        [
+          {
+            "node": "Escalation requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should qualify": {
+      "main": [
+        [
+          {
+            "node": "Qualify via Workflow 04",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Twilio provider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualify via Workflow 04": {
+      "main": [
+        [
+          {
+            "node": "Restore after qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore after qualification": {
+      "main": [
+        [
+          {
+            "node": "Is Twilio provider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "America/Chicago"
+  },
+  "versionId": "7aa3c5e9-c0a3-4de3-a79e-32fc2dc8ca9d",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Conversational engine: context, Gemini reply/fallback, fact persistence, WF04 handoff, WF12 takeover, truthful outbound persistence."
+  },
+  "tags": []
+}

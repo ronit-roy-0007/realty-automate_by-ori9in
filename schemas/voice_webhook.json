@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/voice_webhook.json",
+  "title": "Normalized voice provider webhook envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "event_id", "event_type", "call"],
+  "properties": {
+    "provider": { "type": "string", "enum": ["retell", "vapi", "other"] },
+    "event_id": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "event_type": { "type": "string", "enum": ["call_started", "call_completed", "call_missed", "call_failed", "call_transferred", "human_escalation"] },
+    "received_at": { "type": "string", "format": "date-time" },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider_call_id", "status"],
+      "properties": {
+        "provider_call_id": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["received", "ringing", "completed", "missed", "failed", "transferred", "escalated"] },
+        "from_phone": { "type": ["string", "null"], "maxLength": 40 },
+        "to_phone": { "type": ["string", "null"], "maxLength": 40 },
+        "duration_seconds": { "type": ["integer", "null"], "minimum": 0 },
+        "transcript": { "type": ["string", "null"], "maxLength": 100000 },
+        "summary": { "type": ["string", "null"], "maxLength": 10000 },
+        "recording_reference": { "type": ["string", "null"], "maxLength": 2000 },
+        "raw_extracted_data": { "type": ["object", "null"] }
+      }
+    }
+  }
+}
